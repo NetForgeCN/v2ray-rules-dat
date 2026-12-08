@@ -8,8 +8,11 @@ on:
         type: boolean
         default: false
   schedule:
-    # Every 30 min; the guard step decides whether upstream is >=2h old.
-    - cron: '*/30 * * * *'
+    # Every 10 min; the guard step decides whether upstream has settled. The
+    # upstream publishes at 22:04 UTC, so a 10-minute tick starts the build
+    # within minutes of the release instead of waiting for the next half
+    # hour. The guard still rejects a release that is too fresh.
+    - cron: '*/10 * * * *'
 
 # The build itself only needs read access; write access is granted to the job.
 permissions:
@@ -165,8 +168,17 @@ jobs:
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$AGE" -lt 7200 ] && [ "$FORCE_BUILD" != "true" ]; then
-            echo "Upstream updated less than 2 hours ago (${AGE}s), skip."
+          # The upstream guard exists so a build does not race an upstream
+          # release that is still being written. Loyalsoldier publishes its
+          # daily release at 22:04 UTC; waiting two hours pushed the build
+          # into the next Beijing morning, so a router updating at 03:00
+          # Beijing time could never pick up the same day's upstream data.
+          #
+          # 20 minutes covers the publish window while still building the
+          # same night, which lands the release well before the 03:00 Beijing
+          # update window of the following day.
+          if [ "$AGE" -lt 1200 ] && [ "$FORCE_BUILD" != "true" ]; then
+            echo "Upstream updated less than 20 minutes ago (${AGE}s), skip."
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -350,6 +362,37 @@ jobs:
           grep -Fvxif ./selfrepo/override/direct-need-to-remove.txt ./direct-list-without-redundant > temp-cn.txt || [ "$?" -eq 1 ]
           grep -Fvxif ./selfrepo/override/proxy-need-to-remove.txt ./proxy-list-without-redundant > temp-geolocation-\!cn.txt || [ "$?" -eq 1 ]
           grep -Fvxif ./selfrepo/override/reject-need-to-remove.txt ./reject-list-without-redundant > temp-category-ads-all.txt || [ "$?" -eq 1 ]
+
+      - name: Add gap-fill domains
+        if: steps.vars.outputs.built == 'true'
+        run: |
+          set -euo pipefail
+          # Two different gaps need closing, with different causes:
+          #
+          # 1. reject-adguard-gap.txt -- the adguard source is parsed with a
+          #    strict "||domain^" pattern, which drops every rule the upstream
+          #    writes as "||domain^." or "||domain^$modifier", plus the
+          #    ".domain^" subdomain form. Those dropped rules are real
+          #    ad/tracker domains, so category-ads-all was missing them.
+          #
+          # 2. direct-cn-gap.txt -- dnsmasq-china-list removes domains from
+          #    accelerated-domains.china.conf every day (its commit log is
+          #    full of "remove xxx.com"). Those domains are still reachable in
+          #    China, so dropping them from the CN tag pushed their traffic to
+          #    the overseas path.
+          #
+          # Both run AFTER "Remove need-to-remove domains" on purpose: an
+          # explicit removal (a domain that broke a real service) must always
+          # win over the automatic gap fill. Entries whose parent domain is on
+          # the removal list are dropped for the same reason.
+          python3 ./selfrepo/override/scripts/apply-gap-fill.py \
+            --gap ./selfrepo/override/reject-adguard-gap.txt \
+            --remove ./selfrepo/override/reject-need-to-remove.txt \
+            --target temp-category-ads-all.txt
+          python3 ./selfrepo/override/scripts/apply-gap-fill.py \
+            --gap ./selfrepo/override/direct-cn-gap.txt \
+            --remove ./selfrepo/override/direct-need-to-remove.txt \
+            --target temp-cn.txt
 
       - name: Write core lists to data directory
         if: steps.vars.outputs.built == 'true'
