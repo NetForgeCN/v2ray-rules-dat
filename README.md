@@ -40,8 +40,13 @@ Before release, all lists are syntax-validated, `geosite.dat` is built twice, ca
 - `override/*-need-to-remove.txt` — domains to remove.
 - `override/reject-adguard-gap.txt` — ad/tracker domains that the AdGuard source
   contains but the build's strict `||domain^` parser drops (`||domain^.`,
-  `||domain^$modifier`, `.domain^`). Merged into `category-ads-all` **after**
-  the removal lists, so an explicit removal always wins.
+  `||domain^$modifier`, `.domain^`). Merged into `category-ads-all`.
+- `override/direct-cn-gap.txt` — domains that `dnsmasq-china-list` has since
+  removed from `accelerated-domains.china.conf`. Merged into the `cn` tag.
+
+Both gap files are merged **after** the `*-need-to-remove.txt` lists, so an
+explicit removal always wins over the automatic gap fill. A gap entry is also
+dropped when one of its parent domains is on the removal list.
 
 ## License
 
