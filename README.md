@@ -38,6 +38,10 @@ Before release, all lists are syntax-validated, `geosite.dat` is built twice, ca
 - `override/custom-sources.env` — URLs of extra ad lists.
 - `override/direct.txt`, `override/proxy.txt`, `override/reject.txt` — domains to add.
 - `override/*-need-to-remove.txt` — domains to remove.
+- `override/reject-adguard-gap.txt` — ad/tracker domains that the AdGuard source
+  contains but the build's strict `||domain^` parser drops (`||domain^.`,
+  `||domain^$modifier`, `.domain^`). Merged into `category-ads-all` **after**
+  the removal lists, so an explicit removal always wins.
 
 ## License
 

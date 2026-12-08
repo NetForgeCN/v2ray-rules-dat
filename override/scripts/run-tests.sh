@@ -64,6 +64,9 @@ python3 "$SCRIPT_DIR/normalize-lists.py" "$TMP/data" list >/dev/null
 cmp "$TMP/first-normalized" "$TMP/data/list"
 printf 'list normalizer OK\n'
 
+printf '== adguard gap-fill list ==\n'
+sh "$SCRIPT_DIR/test-gap-fill.sh"
+
 printf '== publish validator (positive + negative) ==\n'
 mkdir -p "$TMP/publish"
 python3 - "$TMP/publish" <<'PY'

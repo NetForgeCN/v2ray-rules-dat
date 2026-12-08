@@ -351,6 +351,50 @@ jobs:
           grep -Fvxif ./selfrepo/override/proxy-need-to-remove.txt ./proxy-list-without-redundant > temp-geolocation-\!cn.txt || [ "$?" -eq 1 ]
           grep -Fvxif ./selfrepo/override/reject-need-to-remove.txt ./reject-list-without-redundant > temp-category-ads-all.txt || [ "$?" -eq 1 ]
 
+      - name: Add AdGuard gap-fill domains
+        if: steps.vars.outputs.built == 'true'
+        run: |
+          set -euo pipefail
+          # The adguard source is parsed with a strict "||domain^" pattern, which
+          # drops every rule the upstream writes as "||domain^." or
+          # "||domain^$modifier", plus the ".domain^" subdomain form. Those
+          # dropped rules are real ad/tracker domains, so category-ads-all was
+          # missing them. override/reject-adguard-gap.txt closes that gap.
+          #
+          # This runs AFTER "Remove need-to-remove domains" on purpose: an
+          # explicit removal (a domain that broke a real service) must always
+          # win over the automatic gap fill. Entries whose parent domain is on
+          # the removal list are dropped for the same reason.
+          GAP_FILE=./selfrepo/override/reject-adguard-gap.txt
+          [ -s "$GAP_FILE" ] || { echo "missing $GAP_FILE" >&2; exit 1; }
+          awk 'NF && $1 !~ /^#/' "$GAP_FILE" | sort --ignore-case -u > temp-adguard-gap.txt
+          # Drop entries that the removal list already excludes, including via
+          # a parent domain (removing "tagtic.cn" also removes "g1.tagtic.cn").
+          python3 - <<'PY' > temp-adguard-gap-kept.txt
+          import pathlib
+          removal = {
+              line.strip().lower()
+              for line in pathlib.Path("selfrepo/override/reject-need-to-remove.txt")
+              .read_text(encoding="utf-8").splitlines()
+              if line.strip() and not line.startswith("#")
+          }
+          for raw in pathlib.Path("temp-adguard-gap.txt").read_text(encoding="utf-8").splitlines():
+              domain = raw.strip().lower()
+              if not domain:
+                  continue
+              labels = domain.split(".")
+              blocked = any(".".join(labels[i:]) in removal for i in range(1, len(labels) - 1))
+              if domain in removal or blocked:
+                  print(f"skip (removed by need-to-remove): {domain}", file=__import__("sys").stderr)
+                  continue
+              print(domain)
+          PY
+          sort --ignore-case -u temp-adguard-gap-kept.txt > temp-adguard-gap-final.txt
+          cat temp-category-ads-all.txt temp-adguard-gap-final.txt | sort --ignore-case -u > temp-category-ads-all-merged.txt
+          mv temp-category-ads-all-merged.txt temp-category-ads-all.txt
+          echo "adguard gap-fill: added $(wc -l < temp-adguard-gap-final.txt) domain(s) to category-ads-all"
+          [ -s temp-category-ads-all.txt ] || { echo "category-ads-all became empty" >&2; exit 1; }
+
       - name: Write core lists to data directory
         if: steps.vars.outputs.built == 'true'
         run: |
