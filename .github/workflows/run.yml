@@ -8,8 +8,11 @@ on:
         type: boolean
         default: false
   schedule:
-    # Every 30 min; the guard step decides whether upstream is >=2h old.
-    - cron: '*/30 * * * *'
+    # Every 10 min; the guard step decides whether upstream has settled. The
+    # upstream publishes at 22:04 UTC, so a 10-minute tick starts the build
+    # within minutes of the release instead of waiting for the next half
+    # hour. The guard still rejects a release that is too fresh.
+    - cron: '*/10 * * * *'
 
 # The build itself only needs read access; write access is granted to the job.
 permissions:
@@ -165,8 +168,17 @@ jobs:
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$AGE" -lt 7200 ] && [ "$FORCE_BUILD" != "true" ]; then
-            echo "Upstream updated less than 2 hours ago (${AGE}s), skip."
+          # The upstream guard exists so a build does not race an upstream
+          # release that is still being written. Loyalsoldier publishes its
+          # daily release at 22:04 UTC; waiting two hours pushed the build
+          # into the next Beijing morning, so a router updating at 03:00
+          # Beijing time could never pick up the same day's upstream data.
+          #
+          # 20 minutes covers the publish window while still building the
+          # same night, which lands the release well before the 03:00 Beijing
+          # update window of the following day.
+          if [ "$AGE" -lt 1200 ] && [ "$FORCE_BUILD" != "true" ]; then
+            echo "Upstream updated less than 20 minutes ago (${AGE}s), skip."
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
