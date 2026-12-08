@@ -67,6 +67,9 @@ printf 'list normalizer OK\n'
 printf '== adguard gap-fill list ==\n'
 sh "$SCRIPT_DIR/test-gap-fill.sh"
 
+printf '== adguard rule parser ==\n'
+sh "$SCRIPT_DIR/test-adguard-parser.sh"
+
 printf '== publish validator (positive + negative) ==\n'
 mkdir -p "$TMP/publish"
 python3 - "$TMP/publish" <<'PY'

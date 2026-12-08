@@ -1,9 +1,10 @@
 #!/bin/sh
 # Offline checks for the gap-fill merge.
 #
-# Two gap lists exist, each closing a different hole in the generated lists:
-#   reject-adguard-gap.txt  AdGuard rules the strict "||domain^" parser drops
-#   direct-cn-gap.txt        domains dnsmasq-china-list has since removed
+# One gap list exists: direct-cn-gap.txt, the domains
+# dnsmasq-china-list has since removed from accelerated-domains.china.conf.
+# The ad side needs no gap list: the AdGuard filter is parsed by
+# parse-adguard-rules.py, which handles every rule form.
 #
 # The merge must never re-add a domain the removal list excludes, and the
 # removal list must win over the gap fill.
@@ -15,7 +16,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/nf-gap-tests.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
 printf '== gap lists are well-formed ==\n'
-for name in reject-adguard-gap direct-cn-gap; do
+for name in direct-cn-gap; do
     FILE="$OVERRIDE_DIR/$name.txt"
     [ -s "$FILE" ] || { printf 'FAIL: %s is empty\n' "$FILE" >&2; exit 1; }
     python3 "$SCRIPT_DIR/validate_list.py" --mode domain --min 50 --max 5000 --unique "$FILE" >/dev/null
@@ -29,7 +30,6 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 pairs = (
-    ("reject-adguard-gap.txt", "reject-need-to-remove.txt"),
     ("direct-cn-gap.txt", "direct-need-to-remove.txt"),
 )
 failed = False
@@ -56,10 +56,10 @@ PY
 printf '== merge adds every gap entry ==\n'
 printf 'alpha.example\n' > "$TMP/target.txt"
 python3 "$SCRIPT_DIR/apply-gap-fill.py" \
-    --gap "$OVERRIDE_DIR/reject-adguard-gap.txt" \
-    --remove "$OVERRIDE_DIR/reject-need-to-remove.txt" \
+    --gap "$OVERRIDE_DIR/direct-cn-gap.txt" \
+    --remove "$OVERRIDE_DIR/direct-need-to-remove.txt" \
     --target "$TMP/target.txt" >/dev/null
-python3 - "$TMP/target.txt" "$OVERRIDE_DIR/reject-adguard-gap.txt" <<'PY'
+python3 - "$TMP/target.txt" "$OVERRIDE_DIR/direct-cn-gap.txt" <<'PY'
 import pathlib
 import sys
 

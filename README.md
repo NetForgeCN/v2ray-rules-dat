@@ -38,15 +38,17 @@ Before release, all lists are syntax-validated, `geosite.dat` is built twice, ca
 - `override/custom-sources.env` — URLs of extra ad lists.
 - `override/direct.txt`, `override/proxy.txt`, `override/reject.txt` — domains to add.
 - `override/*-need-to-remove.txt` — domains to remove.
-- `override/reject-adguard-gap.txt` — ad/tracker domains that the AdGuard source
-  contains but the build's strict `||domain^` parser drops (`||domain^.`,
-  `||domain^$modifier`, `.domain^`). Merged into `category-ads-all`.
 - `override/direct-cn-gap.txt` — domains that `dnsmasq-china-list` has since
   removed from `accelerated-domains.china.conf`. Merged into the `cn` tag.
 
-Both gap files are merged **after** the `*-need-to-remove.txt` lists, so an
+The gap file is merged **after** the `*-need-to-remove.txt` lists, so an
 explicit removal always wins over the automatic gap fill. A gap entry is also
 dropped when one of its parent domains is on the removal list.
+
+The AdGuard filter is parsed by `override/scripts/parse-adguard-rules.py`,
+which understands every blocking rule form (`||domain^`, `||domain^$modifier`,
+`||domain^.`, `.domain^`, `|domain^`) and skips the ones that do not block a
+hostname (`@@` exceptions, `$badfilter`, URL rules, bare IPs).
 
 ## License
 
