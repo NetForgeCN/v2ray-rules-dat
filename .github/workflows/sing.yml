@@ -1,0 +1,162 @@
+# Drop this file into NetForgeCN/v2ray-rules-dat as .github/workflows/sing.yml
+# (no modification to run.yml is required).
+#
+# It consumes the geosite.dat / geoip.dat published by the existing
+# "Build NetForgeCN rules dat files" workflow and produces a `sing` branch
+# with the same layout as MetaCubeX/meta-rules-dat@sing:
+#   geo/geosite/<tag>.{json,srs}
+#   geo/geoip/<tag>.{json,srs}
+#   SHA256SUMS, manifest.json
+#
+# Note: GitHub grants workflow_run a read-only GITHUB_TOKEN for forks by
+# default; for the main repository contents: write works. If pushing fails,
+# merge the "Convert" and "Push to sing branch" steps into run.yml after
+# "Git push assets to release branch".
+
+name: Build NetForgeCN sing-box rule sets
+
+on:
+  workflow_run:
+    workflows: ["Build NetForgeCN rules dat files"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to convert (default: latest)'
+        type: string
+        default: ''
+  schedule:
+    # Fallback: 30 minutes after the main workflow's usual publish window.
+    - cron: '35 1 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-netforgecn-sing
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      CONVERTER_REF: 7dea27841a3579a633189830c98c08a0434e8b79
+
+    steps:
+      - name: Checkout converter at pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MetaCubeX/meta-rules-converter
+          ref: ${{ env.CONVERTER_REF }}
+          path: converter
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.24'
+          cache-dependency-path: converter/go.sum
+
+      - name: Build converter
+        run: (cd converter && go build -o "$RUNNER_TEMP/convert" .)
+
+      - name: Resolve release and download verified dat files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG=$(curl --silent --show-error --fail \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              https://api.github.com/repos/${{ github.repository }}/releases/latest \
+              | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])')
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          for name in geosite.dat geoip.dat; do
+            curl --silent --show-error --fail --proto '=https' --proto-redir '=https' \
+              --location --max-redirs 5 --retry 3 --retry-delay 2 \
+              "$BASE/$name.sha256sum" -o "$RUNNER_TEMP/$name.sha256sum"
+            EXPECT=$(awk 'NR==1{print $1}' "$RUNNER_TEMP/$name.sha256sum")
+            curl --silent --show-error --fail --proto '=https' --proto-redir '=https' \
+              --location --max-redirs 5 --retry 3 --retry-delay 2 \
+              "$BASE/$name" -o "$RUNNER_TEMP/$name"
+            ACTUAL=$(python3 -c "import hashlib,sys; h=hashlib.sha256(); f=open(sys.argv[1],'rb'); [h.update(c) for c in iter(lambda:f.read(1<<20),b'')]; print(h.hexdigest())" "$RUNNER_TEMP/$name")
+            [ "$ACTUAL" = "$EXPECT" ] || { echo "SHA-256 mismatch for $name" >&2; exit 1; }
+          done
+
+      - name: Convert to sing-box rule sets
+        run: |
+          set -euo pipefail
+          mkdir -p sing-rule/geo/geosite sing-rule/geo/geoip
+          "$RUNNER_TEMP/convert" geosite -f "$RUNNER_TEMP/geosite.dat" -o sing-rule/geo/geosite -t sing-box
+          "$RUNNER_TEMP/convert" geoip   -f "$RUNNER_TEMP/geoip.dat"   -o sing-rule/geo/geoip   -t sing-box
+          python3 - sing-rule "$RELEASE_TAG" "$CONVERTER_REF" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          out = Path(sys.argv[1])
+          files = sorted(p for p in out.rglob('*') if p.is_file())
+          digests = {str(p.relative_to(out)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+          (out / 'SHA256SUMS').write_text(''.join(f'{v}  {k}\n' for k, v in digests.items()), encoding='ascii')
+          (out / 'manifest.json').write_text(json.dumps({
+              'upstream_release': sys.argv[2],
+              'converter_ref': sys.argv[3],
+              'rule_set_version': 2,
+              'file_count': len(files),
+          }, indent=2) + '\n', encoding='utf-8')
+          PY
+
+      - name: Verify rule sets parse with sing-box
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, zlib
+          root = pathlib.Path('sing-rule')
+          count = 0
+          for p in root.rglob('*.srs'):
+              b = p.read_bytes()
+              assert b[:3] == b'SRS' and b[3] == 2, p
+              zlib.decompress(b[4:])
+              j = p.with_suffix('.json')
+              assert j.exists() and json.loads(j.read_text())['version'] == 2, j
+              count += 1
+          assert count > 100, f'too few rule sets: {count}'
+          print(f'verified {count} .srs + .json pairs')
+          PY
+
+      - name: Push to sing branch
+        run: |
+          set -euo pipefail
+          cd sing-rule
+          git init -q
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b sing
+          git add .
+          git commit -q -m "NetForgeCN sing-box rule sets from $RELEASE_TAG"
+          AUTH=$(printf 'x-access-token:%s' "${{ secrets.GITHUB_TOKEN }}" | base64 | tr -d '\n')
+          git -c http.extraHeader="AUTHORIZATION: basic $AUTH" \
+            push -q -f "https://github.com/${{ github.repository }}" sing:sing
+          unset AUTH
+
+      - name: Purge jsdelivr CDN
+        run: |
+          set -uo pipefail
+          for path in manifest.json SHA256SUMS; do
+            curl --silent --show-error --max-time 30 \
+              "https://purge.jsdelivr.net/gh/${{ github.repository }}@sing/$path" >/dev/null || true
+          done
